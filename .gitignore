@@ -1,16 +1,23 @@
-
-pssh/
-.p2pssh/
-*.key
-id_ed25519*
-known_peers.json
-*.egg-info/
-pssh/
+# Python
 __pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+
+# Environments
 venv/
+.venv/
+.venv-wsl/
+venv-wsl/
+
+# Build output
+build/
+dist/
+*.spec
+out/
+
+# Secrets and local state, never commit
 .p2pssh/
 *.key
 id_ed25519*
 known_peers.json
-A.md
-venv-wsl
