@@ -3,6 +3,10 @@ import sys
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    # double-clicking the built program opens the web UI
+    if argv[:1] == ["ui"] or (not argv and getattr(sys, "frozen", False)):
+        from p2pssh.ui import run_ui
+        return run_ui()
     if not argv or argv[0] == "console":          # plain `p2pssh` opens the console
         from p2pssh.config import ConfigError, load_config
         from p2pssh.console import console
