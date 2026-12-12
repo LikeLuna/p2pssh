@@ -2,6 +2,7 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:        # "Run workflow" button: build without a tag or version bump
 
 permissions:
   contents: write
@@ -44,7 +45,13 @@ jobs:
           digest = hashlib.sha256(open(name + ".zip", "rb").read()).hexdigest()
           open(name + ".zip.sha256", "w").write(f"{digest}  {name}.zip\n")
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p2pssh-${{ runner.os }}
+          path: p2pssh-*.zip*
+
       - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
         with:
           generate_release_notes: true
           files: |

@@ -27,10 +27,10 @@ code{word-break:break-all;font-size:12px}.row{display:flex;gap:8px;justify-conte
 <main><header><div><b id="who">p2pssh</b><small id="sub"></small></div><button id="conn" hidden>Connect</button></header>
 <div id="log"></div>
 <form id="bar"><button type="button" id="attach">Send file</button><input type="file" id="pick" hidden><input id="text" placeholder="Write a message" autocomplete="off" aria-label="Message"><button class="go">Send</button></form></main>
-<dialog id="ask"></dialog><div id="err" hidden></div>
+<dialog id="ask"></dialog><dialog id="nm"></dialog><div id="err" hidden></div>
 <script>
 const $=i=>document.getElementById(i),token=new URLSearchParams(location.search).get("t");
-let S={peers:[],items:[],asks:[],me:{}},cur=null,asked=null,last="";
+let S={peers:[],items:[],asks:[],me:{}},cur=null,asked=null,last="",named=false;const busy=new Set();
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
 function fail(m){$("err").textContent=m;$("err").hidden=false;clearTimeout(fail.t);fail.t=setTimeout(()=>$("err").hidden=true,6000)}
 async function post(path,body,q=""){try{const r=await fetch(path+"?t="+token+q,{method:"POST",body});const d=await r.json();if(!r.ok)throw Error(d.error);return d}catch(e){fail(e.message)}}
@@ -41,9 +41,13 @@ function prompts(){const a=S.asks[0],d=$("ask");if(!a){if(asked){d.close();asked
 const reply=yes=>post("/answer",JSON.stringify({key:a.key,yes}));
 if(a.type==="trust"){card("Do you trust "+a.name+"?",a.fp).append(el("p","","Call or meet them and check that these colours and this code match the ones on their screen."));buttons(d,[["Don't trust","",()=>reply(false)],["They match, trust","go",()=>reply(true)]])}
 else{d.replaceChildren(el("h3","",a.name+" wants to send you a file"),el("p","",a.file+"  ("+(a.size/1048576).toFixed(2)+" MB)"));buttons(d,[["Decline","",()=>reply(false)],["Accept","go",()=>reply(true)]])}}
-function draw(){const me=S.me;$("me").replaceChildren(el("b","",me.name),el("small","","Port "+me.port+". Show my safety code"));
-$("peers").replaceChildren(...S.peers.map(p=>{const b=el("button","peer"+(p.id===cur?" on":""));b.append(el("span","dot"+(p.online?" up":"")),p.name,el("small","",(p.trusted?"Trusted":"Not verified yet")+(p.connected?", chatting":"")));b.onclick=()=>{cur=p.id;draw()};return b}));
-if(!S.peers.length)$("peers").append(el("small","","Looking for people nearby. You can also connect by IP:port below."));
+function nameDialog(first){const d=$("nm"),i=el("input");i.value=S.me.name;i.maxLength=32;i.style.cssText="width:100%;margin-top:10px";i.setAttribute("aria-label","Your name");
+const save=async()=>{if(await post("/rename",JSON.stringify({name:i.value})))d.close()};i.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();save()}};
+d.replaceChildren(el("h3","",first?"Welcome! What should we call you?":"Change your name"),el("p","",first?"People on your network will see this name. You can change it later by clicking your name at the top left.":"This is how others on your network see you."),i);
+buttons(d,first?[["Continue","go",save]]:[["Cancel","",()=>d.close()],["Save","go",save]]);i.select()}
+function draw(){const me=S.me;if(me.first&&!named){named=true;nameDialog(true)}$("me").replaceChildren(el("b","",me.name),el("small","","Port "+me.port+". Change name, safety code"));
+$("peers").replaceChildren(...S.peers.map(p=>{const b=el("button","peer"+(p.id===cur?" on":""));b.append(el("span","dot"+(p.online?" up":"")),p.name,el("small","",(p.trusted?"Trusted":"Not verified yet")+(p.connected?", chatting":"")));b.onclick=()=>{cur=p.id;draw();if(p.addr&&!p.connected&&!busy.has(p.id)){busy.add(p.id);connect(p.addr,p.name).finally(()=>busy.delete(p.id))}};return b}));
+if(!S.peers.length)$("peers").append(el("small","","Looking for people nearby. Open p2pssh on the other device, on the same Wi-Fi. You can also connect by IP:port below."));
 const p=S.peers.find(x=>x.id===cur);$("who").textContent=p?p.name:"p2pssh";$("sub").textContent=p?(p.trusted?"Encrypted, key trusted":"Key not verified yet"):"";
 $("conn").hidden=!p||p.connected||!p.addr;$("text").disabled=!p||!p.connected;$("attach").disabled=!p;
 const items=S.items.filter(i=>i.peer===cur),key=cur+JSON.stringify(items)+!!p;if(key!==last){last=key;
@@ -58,7 +62,7 @@ $("bar").onsubmit=async e=>{e.preventDefault();const t=$("text").value;if(t&&awa
 $("attach").onclick=()=>$("pick").click();$("pick").onchange=e=>{upload(e.target.files[0]);e.target.value=""};
 $("log").ondragover=e=>{e.preventDefault();$("log").classList.add("drag")};$("log").ondragleave=()=>$("log").classList.remove("drag");
 $("log").ondrop=e=>{e.preventDefault();$("log").classList.remove("drag");upload(e.dataTransfer.files[0])};
-$("me").onclick=()=>{const d=card("Your safety code",S.me.fp);d.append(el("p","","Received files are saved in "+S.me.downloads));buttons(d,[["Close","go",()=>d.close()]])};
+$("me").onclick=()=>{const d=card("Your safety code",S.me.fp);d.append(el("p","","Received files are saved in "+S.me.downloads));buttons(d,[["Change name","",()=>{d.close();nameDialog(false)}],["Close","go",()=>d.close()]])};
 $("ask").oncancel=e=>e.preventDefault();
 new EventSource("/events?t="+token).onmessage=e=>{S=JSON.parse(e.data);draw()};
 </script></body></html>"""

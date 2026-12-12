@@ -95,6 +95,13 @@ class Discovery:
         self._own_name = name
         self._zc.register_service(self._info)
 
+    def reannounce(self, name: str, port: int, fingerprint: str) -> None:
+        """Change the announced name (used when the user renames themselves)."""
+        if self._info is not None:
+            self._zc.unregister_service(self._info)
+            self._info = None
+        self.announce(name, port, fingerprint)
+
     # ---- browse ---------------------------------------------------------
     def browse(self, callback=None) -> None:
         """Start listening. callback(event, PeerInfo) with event 'added'/'removed'."""

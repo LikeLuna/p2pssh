@@ -1,11 +1,12 @@
 """Local web UI. Serves one page on 127.0.0.1 and drives the same engine as the CLI."""
-import asyncio, json, queue, secrets, shutil, tempfile, threading, time, webbrowser
+import asyncio, dataclasses, json, queue, re, secrets, shutil, tempfile, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from p2pssh.chat import prepare_outgoing, sanitize_incoming
-from p2pssh.config import load_config
+from p2pssh.beacon import Beacon
+from p2pssh.config import config_path, load_config, save_config
 from p2pssh.discovery import Discovery, parse_hostport
 from p2pssh.files import MAX_FILE_SIZE, receive_file, send_file, _validate_filename
 from p2pssh.handshake import perform_handshake
@@ -60,11 +61,16 @@ class App:
         self.clients, self.lock, self.port = set(), threading.RLock(), 0
         self.addrs = {}   # addresses we dialled ourselves
         self.discovery = None
+        self.beacon = None
         self.loop = asyncio.new_event_loop()
 
     # ---- state for the browser
     def peers(self):
-        found = self.discovery.peers() if self.discovery else []
+        seen = {}      # beacon first: its address is the real sender address
+        for src in (self.beacon, self.discovery):
+            for p in (src.peers() if src else []):
+                seen.setdefault(p.fingerprint, p)
+        found = list(seen.values())
         out = {}
         for p in found:
             if p.fingerprint != self.fp:
@@ -83,9 +89,27 @@ class App:
         with self.lock:
             return json.dumps({
                 "me": {"name": self.cfg.name, "fp": self.fp, "port": self.port,
-                       "downloads": str(self.downloads)},
+                       "downloads": str(self.downloads),
+                       "first": not config_path().exists()},
                 "peers": self.peers(), "items": self.items,
                 "asks": [a["view"] for a in self.asks.values()]})
+
+    def rename(self, raw):
+        name = re.sub(r"[^A-Za-z0-9._-]", "-", str(raw).strip())[:32]
+        if not name.strip("-"):
+            raise ValueError("Please type a name using letters or numbers.")
+        cfg = dataclasses.replace(self.cfg, name=name)
+        save_config(cfg)
+        self.cfg = cfg
+        if self.beacon:
+            self.beacon.set_info(name, self.port, self.fp)
+        if self.discovery:
+            try:
+                self.discovery.reannounce(name, self.port, self.fp)
+            except Exception:
+                pass
+        self.push()
+        return name
 
     def push(self):
         data = self.state()
@@ -323,6 +347,8 @@ def make_server(app, token):
                 result = {}
                 if path == "/connect":
                     result["id"] = app.run(app.connect(body["addr"], body.get("name")), 90)
+                elif path == "/rename":
+                    result["name"] = app.rename(body["name"])
                 elif path == "/say":
                     app.run(app.say(body["peer"], body["text"]), 15)
                 elif path == "/answer":
@@ -343,16 +369,24 @@ def run_ui(open_browser=True) -> int:
     app = App()
     threading.Thread(target=app.loop.run_forever, daemon=True).start()
     app.run(app.listen())
+    try:   # broadcast beacon: works where mDNS is blocked
+        app.beacon = Beacon()
+        app.beacon.start(app.cfg.name, app.port, app.fp)
+    except Exception as e:
+        app.beacon = None
+        print(f"note: broadcast discovery is unavailable ({e})")
     try:   # zeroconf must be used outside the asyncio loop thread
         app.discovery = Discovery()
-        app.discovery.announce(app.cfg.name, app.port, app.fp)
         app.discovery.browse()
+        app.discovery.announce(app.cfg.name, app.port, app.fp)
     except Exception as e:
-        print(f"note: nearby discovery is unavailable ({e}); connect by IP address")
+        print(f"note: mDNS discovery is unavailable ({e})")
+    if not (app.beacon or app.discovery):
+        print("note: nearby discovery is unavailable; connect by IP address")
     token = secrets.token_urlsafe(24)
     server = make_server(app, token)
     url = f"http://127.0.0.1:{server.server_port}/?t={token}"
-    print(f"p2pssh is running. Keep this window open.\nOpen: {url}")
+    print(f"p2pssh is running. Keep this window open.\nOpen: {url}\nPrefer the terminal? Press Ctrl+C, then run: p2pssh console")
     if open_browser:
         webbrowser.open(url)
     try:
@@ -360,6 +394,8 @@ def run_ui(open_browser=True) -> int:
     except KeyboardInterrupt:
         print("\nstopped")
     finally:
+        if app.beacon:
+            app.beacon.close()
         if app.discovery:
             app.discovery.close()
     return 0
