@@ -245,7 +245,7 @@ Rules: the client sends the request first and waits for the reply; the host answ
 
 ### 11.3 `shell` and `file`
 
-`shell` uses tagged records `D` (input), `R` (resize), `O` (output), `X` (exit code). `file` uses one JSON metadata record followed by data chunks; filenames are validated and the size limit is 100 MiB. See `p2pssh/shell.py` and `p2pssh/files.py` for the exact layouts.
+`shell` uses tagged records `D` (input), `R` (resize), `O` (output), `X` (exit code). `file` runs as a short conversation: the sender sends one JSON offer (`filename`, `size`, `sha256`); the receiver answers `accept` or `reject` (with a reason); the sender sends the data in chunks; the receiver verifies the SHA-256, saves the file (a taken name becomes `name (1).ext`) and answers `ack` (with `sha256` and `saved_as`) or `nack` (with a reason). The sender reports success only after a matching `ack`, and waits at most 60 seconds for each answer. Filenames are validated and the size limit is 100 MiB.; filenames are validated and the size limit is 100 MiB. See `p2pssh/shell.py` and `p2pssh/files.py` for the exact layouts.
 
 ## 12. Keepalive
 

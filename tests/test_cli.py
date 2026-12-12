@@ -183,7 +183,7 @@ async def test_send_file_end_to_end(tmp_path, monkeypatch, capsys):
                 break
             await asyncio.sleep(0.05)
         assert got.read_bytes() == src.read_bytes()
-        assert "sent hello.txt" in capsys.readouterr().out
+        assert "delivered and verified: hello.txt" in capsys.readouterr().out
     finally:
         await node.close()
 

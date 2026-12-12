@@ -345,11 +345,11 @@ def cmd_send(args, cfg):
         return 1
 
     async def client(session):
-        await send_file(session, args.path)
-        print(f"sent {os.path.basename(args.path)}")
+        result = await send_file(session, args.path)
+        print(f"delivered and verified: {result['filename']}")
+        print(f"  saved by the receiver as: {result['saved_as']}")
+        print(f"  SHA-256: {result['sha256']}")
     return _run_client(cfg, args.target, SERVICE_FILE, client)
-
-
 def cmd_shell(args, cfg):
     if not args.target:
         print("error: usage: shell <peer-name | IP:port>")
