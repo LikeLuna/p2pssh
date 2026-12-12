@@ -1,0 +1,52 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e . pytest pytest-asyncio
+      - run: python -m pytest -q
+
+  build:
+    needs: test
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e . pyinstaller
+      - run: pyinstaller --onedir --name p2pssh --collect-all zeroconf --collect-all rich run.py
+
+      - name: Smoke test the built program
+        shell: bash
+        run: P2PSSH_HOME="$RUNNER_TEMP/smoke" ./dist/p2pssh/p2pssh whoami
+
+      - name: Zip and checksum
+        shell: python
+        run: |
+          import hashlib, shutil
+          name = "p2pssh-${{ runner.os }}"
+          shutil.make_archive(name, "zip", "dist")
+          digest = hashlib.sha256(open(name + ".zip", "rb").read()).hexdigest()
+          open(name + ".zip.sha256", "w").write(f"{digest}  {name}.zip\n")
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            p2pssh-*.zip
+            p2pssh-*.zip.sha256
