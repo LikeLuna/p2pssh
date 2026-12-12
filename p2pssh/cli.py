@@ -350,6 +350,8 @@ def cmd_send(args, cfg):
         print(f"  saved by the receiver as: {result['saved_as']}")
         print(f"  SHA-256: {result['sha256']}")
     return _run_client(cfg, args.target, SERVICE_FILE, client)
+
+
 def cmd_shell(args, cfg):
     if not args.target:
         print("error: usage: shell <peer-name | IP:port>")

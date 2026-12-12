@@ -1,4 +1,3 @@
-
 import asyncio
 import hashlib
 import json
@@ -21,12 +20,13 @@ class FakeSession:
 
     def __init__(self, incoming=None):
         self.queue = incoming if incoming is not None else asyncio.Queue()
+        self.outgoing = self.queue
         self.closed = False
 
     async def send(self, data):
         if self.closed:
             raise RuntimeError("Session is closed")
-        await self.queue.put(data)
+        await self.outgoing.put(data)
 
     async def recv(self):
         if self.closed:
@@ -35,6 +35,14 @@ class FakeSession:
 
     async def close(self):
         self.closed = True
+
+
+def make_pair():
+    """Two sessions joined by one queue per direction, like a real socket."""
+    sender, receiver = FakeSession(), FakeSession()
+    sender.outgoing = receiver.queue
+    receiver.outgoing = sender.queue
+    return sender, receiver
 
 
 def make_metadata(filename, content):
@@ -53,9 +61,7 @@ async def test_normal_file_transfer(tmp_path):
     source = tmp_path / "hello.txt"
     source.write_bytes(b"Hello from P2P SSH")
 
-    queue = asyncio.Queue()
-    sender = FakeSession(queue)
-    receiver = FakeSession(queue)
+    sender, receiver = make_pair()
 
     destination = tmp_path / "received"
 
@@ -77,9 +83,7 @@ async def test_empty_file_transfer(tmp_path):
     source = tmp_path / "empty.txt"
     source.write_bytes(b"")
 
-    queue = asyncio.Queue()
-    sender = FakeSession(queue)
-    receiver = FakeSession(queue)
+    sender, receiver = make_pair()
 
     destination = tmp_path / "received"
 
@@ -103,9 +107,7 @@ async def test_large_file_is_split_into_valid_chunks(tmp_path):
     source = tmp_path / "large.bin"
     source.write_bytes(content)
 
-    queue = asyncio.Queue()
-    sender = FakeSession(queue)
-    receiver = FakeSession(queue)
+    sender, receiver = make_pair()
 
     destination = tmp_path / "received"
 
@@ -127,6 +129,7 @@ async def test_sha256_mismatch_rejected(tmp_path):
 
     queue = asyncio.Queue()
     session = FakeSession(queue)
+    session.outgoing = asyncio.Queue()
 
     metadata = make_metadata("bad.txt", content)
     metadata["sha256"] = "0" * 64
@@ -149,6 +152,7 @@ async def test_unsafe_filename_rejected(tmp_path):
 
     queue = asyncio.Queue()
     session = FakeSession(queue)
+    session.outgoing = asyncio.Queue()
 
     metadata = make_metadata("../outside.txt", content)
 
@@ -183,20 +187,18 @@ async def test_existing_file_is_not_overwritten(tmp_path):
 
     queue = asyncio.Queue()
     session = FakeSession(queue)
+    session.outgoing = asyncio.Queue()
 
     metadata = make_metadata("hello.txt", new_content)
 
     await queue.put(json.dumps(metadata).encode("utf-8"))
     await queue.put(new_content)
 
-    with pytest.raises(
-        FileTransferError,
-        match="already exists",
-    ):
-        await receive_file(session, tmp_path)
+    saved = await receive_file(session, tmp_path)
 
     assert existing.read_bytes() == b"Original data"
-    assert session.closed
+    assert saved.name == "hello (1).txt"
+    assert saved.read_bytes() == new_content
 
 
 @pytest.mark.asyncio
@@ -266,6 +268,7 @@ async def test_invalid_chunk_rejected(tmp_path):
 
     queue = asyncio.Queue()
     session = FakeSession(queue)
+    session.outgoing = asyncio.Queue()
 
     metadata = make_metadata("chunk.txt", content)
 
