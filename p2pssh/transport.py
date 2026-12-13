@@ -137,3 +137,8 @@ class Node:
         if self._server:
             self._server.close()
             await self._server.wait_closed()
+
+    def stop_accepting(self):
+        """Stop taking new calls without waiting for the open ones to end."""
+        if self._server:
+            self._server.close()

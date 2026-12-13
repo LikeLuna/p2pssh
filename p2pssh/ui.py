@@ -4,10 +4,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from p2pssh.account import delete_account
 from p2pssh.chat import prepare_outgoing, sanitize_incoming
 from p2pssh.beacon import Beacon
 from p2pssh.config import config_path, load_config, save_config
 from p2pssh.discovery import Discovery, parse_hostport
+from p2pssh.errors import P2PSSHError
 from p2pssh.files import MAX_FILE_SIZE, receive_file, send_file, _validate_filename
 from p2pssh.handshake import perform_handshake
 from p2pssh.identity import TrustStore, fingerprint, load_or_create_identity
@@ -101,14 +103,7 @@ class App:
         cfg = dataclasses.replace(self.cfg, name=name)
         save_config(cfg)
         self.cfg = cfg
-        if self.beacon:
-            self.beacon.set_info(name, self.port, self.fp)
-        if self.discovery:
-            try:
-                self.discovery.reannounce(name, self.port, self.fp)
-            except Exception:
-                pass
-        self.push()
+        self.announce_again()
         return name
 
     def push(self):
@@ -122,6 +117,32 @@ class App:
             self.items.append(item)
         self.push()
         return item
+
+    async def set_port(self, raw):
+        """Listen on exactly this port from now on. On failure the old port stays."""
+        text = str(raw).strip()
+        if not text.isdigit() or not 1 <= int(text) <= 65535:
+            raise ValueError("Type a port number from 1 to 65535.")
+        port = int(text)
+        if port != self.port:
+            node = Node()
+            await node.listen("0.0.0.0", port, self.on_conn)    # raises if busy
+            self.node.stop_accepting()                          # open chats stay open
+            self.node, self.port = node, node.port
+        self.cfg = dataclasses.replace(self.cfg, port=port)
+        save_config(self.cfg)
+        return port
+
+    def announce_again(self):
+        """Tell nearby devices about a new name or port."""
+        if self.beacon:
+            self.beacon.set_info(self.cfg.name, self.port, self.fp)
+        if self.discovery:
+            try:
+                self.discovery.reannounce(self.cfg.name, self.port, self.fp)
+            except Exception:
+                pass
+        self.push()
 
     # ---- questions for the person (trust a key, accept a file)
     async def ask(self, **view):
@@ -260,10 +281,13 @@ class App:
     # ---- start
     async def listen(self):
         self.node = Node()
-        try:
-            await self.node.listen("0.0.0.0", self.cfg.port or 5555, self.on_conn)
-        except Exception:           # port busy: take any free one
-            await self.node.listen("0.0.0.0", 0, self.on_conn)
+        if self.cfg.port:           # a chosen port is strict: use it or fail
+            await self.node.listen("0.0.0.0", self.cfg.port, self.on_conn)
+        else:
+            try:
+                await self.node.listen("0.0.0.0", 5555, self.on_conn)
+            except Exception:       # no port chosen and 5555 busy: take any free one
+                await self.node.listen("0.0.0.0", 0, self.on_conn)
         self.port = self.node.port
 
     def run(self, coro, timeout=None):
@@ -349,6 +373,16 @@ def make_server(app, token):
                     result["id"] = app.run(app.connect(body["addr"], body.get("name")), 90)
                 elif path == "/rename":
                     result["name"] = app.rename(body["name"])
+                elif path == "/port":
+                    result["port"] = app.run(app.set_port(body["port"]), 10)
+                    app.announce_again()       # zeroconf: outside the asyncio thread
+                elif path == "/delete":
+                    if body.get("name") != app.cfg.name:
+                        raise ValueError("That is not your name. Nothing was deleted.")
+                    delete_account(app.cfg)
+                    self.reply(200, b"{}")
+                    print("account deleted; p2pssh is closing")
+                    return self.server.shutdown()
                 elif path == "/say":
                     app.run(app.say(body["peer"], body["text"]), 15)
                 elif path == "/answer":
@@ -368,7 +402,12 @@ def make_server(app, token):
 def run_ui(open_browser=True) -> int:
     app = App()
     threading.Thread(target=app.loop.run_forever, daemon=True).start()
-    app.run(app.listen())
+    try:
+        app.run(app.listen())
+    except P2PSSHError as e:
+        print(f"error: {e}\nPort {app.cfg.port} is not available. Close the program using it, "
+              "or choose another: p2pssh config set port <number>")
+        return 1
     try:   # broadcast beacon: works where mDNS is blocked
         app.beacon = Beacon()
         app.beacon.start(app.cfg.name, app.port, app.fp)

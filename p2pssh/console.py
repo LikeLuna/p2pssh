@@ -38,7 +38,7 @@ MODULES = {"chat": {"target": ""}, "send": {"target": "", "file": ""}, "shell": 
 
 COMMANDS = ["help", "whoami", "keygen", "fingerprint", "peers", "scan", "announce", "trust",
             "config", "listen", "stop", "status", "connect", "chat", "send", "shell",
-            "use", "options", "set", "run", "back", "clear", "exit", "quit"]
+            "use", "options", "set", "run", "back", "clear", "delete-account", "exit", "quit"]
 
 HELP = """
 Talking to people
@@ -56,6 +56,7 @@ Identity and settings
   whoami | keygen | fingerprint
   trust list | add <n> <hex> | remove <n>
   config show | set <key> <value>        e.g.  config set name asha
+  delete-account            delete your key, contacts and settings
 
 Modules (msfconsole style)
   use <chat|send|shell>  ->  options  ->  set target ben  ->  run  ->  back
@@ -263,23 +264,18 @@ class Console:
 
     # ---------- commands ----------
     def cmd_peers(self, rest):
-        from p2pssh.discovery import Discovery
+        from p2pssh.beacon import find_peers
         wait = 3.0
         if rest[:1] == ["--wait"] and len(rest) > 1:
             try:
                 wait = float(rest[1])
             except ValueError:
                 pass
-        d = Discovery()
         try:
-            d.browse()
-            time.sleep(wait)
-            found = sorted(d.peers(), key=lambda p: p.name)
+            found = sorted(find_peers(wait), key=lambda p: p.name)
         except Exception as e:
             print(BAD(f"error: {e}"))
             return
-        finally:
-            d.close()
         self.peers = found
         if not found:
             print("no peers found. Is the other person running 'listen'? Same WiFi? "
@@ -447,6 +443,9 @@ class Console:
             self.run_cli([cmd] + rest)
         elif cmd == "console":
             print("already in the console")
+        elif cmd == "delete-account":
+            if self.run_cli([cmd]) == 0:
+                return "exit"            # no account left to run as
         elif cmd in COMMANDS:
             self.run_cli([cmd] + rest)
         else:
