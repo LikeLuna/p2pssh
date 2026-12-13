@@ -13,6 +13,8 @@ import sys
 import time
 from pathlib import Path
 
+from p2pssh.account import delete_account
+from p2pssh.beacon import Beacon, find_peers
 from p2pssh.config import (ConfigError, config_path, load_config, save_config)
 from p2pssh.errors import E_KEYCHANGED, HandshakeError, P2PSSHError
 from p2pssh.handshake import perform_handshake
@@ -56,13 +58,7 @@ def cmd_fingerprint(args, cfg):
 
 
 def cmd_peers(args, cfg):
-    d = Discovery()
-    try:
-        d.browse()
-        time.sleep(args.wait)
-        peers = d.peers()
-    finally:
-        d.close()
+    peers = find_peers(args.wait)
     if not peers:
         print("no peers found")
         return 0
@@ -76,16 +72,17 @@ def cmd_announce(args, cfg):
         print("error: set a fixed port first: config set port 5000")
         return 1
     ident = load_or_create_identity(cfg.key_dir)
-    d = Discovery()
+    d = None
     try:
-        d.announce(cfg.name, cfg.port, fingerprint(ident.public_bytes()))
+        d = _announce_blocking(cfg.name, cfg.port, fingerprint(ident.public_bytes()))
         print(f"announcing '{cfg.name}' on port {cfg.port}  (Ctrl+C to stop)")
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
         print("\nstopped")
     finally:
-        d.close()
+        if d is not None:
+            d.close()
     return 0
 
 
@@ -151,6 +148,21 @@ def cmd_config(args, cfg):
     return 0
 
 
+def cmd_delete_account(args, cfg):
+    print(f"This permanently deletes the account '{cfg.name}': its key, trusted contacts and settings.")
+    print("Received files are kept. This cannot be undone.")
+    try:
+        typed = input("Type your name to confirm: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        typed = ""
+    if typed != cfg.name:
+        print("\nnot deleted")
+        return 1
+    delete_account(cfg)
+    print("account deleted")
+    return 0
+
+
 # ---------------------------------------------------------------- listen / connect
 async def _confirm(fp, name):
     """Handshake callback for NEW peers. input() runs in a thread so the event loop stays alive."""
@@ -210,14 +222,7 @@ def _resolve_target(target):
     if ":" in target:
         host, port = parse_hostport(target)
         return host, port, target
-    d = Discovery()
-    try:
-        d.browse()
-        time.sleep(3.0)
-        peers = d.peers()
-    finally:
-        d.close()
-    for p in peers:                       # mDNS is only a hint; trust still comes from the handshake
+    for p in find_peers(3.0):             # discovery is only a hint; trust still comes from the handshake
         if p.name == target:
             return p.host, p.port, p.name
     raise DiscoveryError(f"peer '{clean_text(target)}' not found on the LAN (try IP:port)")
@@ -246,14 +251,32 @@ def make_on_conn(ident, trust, cfg):
     return on_conn
 
 
+class _Announcement:
+    """Visible through both mDNS and the beacon; close() ends both."""
+    def __init__(self, sources):
+        self.sources = sources
+
+    def close(self):
+        for s in self.sources:
+            s.close()
+
+
 def _announce_blocking(name, port, fp):
-    d = Discovery()                       # zeroconf must be used OUTSIDE the asyncio loop thread
-    try:
-        d.announce(name, port, fp)
-    except Exception:
-        d.close()
-        raise
-    return d
+    """zeroconf must be used OUTSIDE the asyncio loop thread. Fails only if both methods fail."""
+    sources, errors = [], []
+    for make, begin in ((Beacon, "start"), (Discovery, "announce")):
+        src = None
+        try:
+            src = make()
+            getattr(src, begin)(name, port, fp)
+            sources.append(src)
+        except Exception as e:
+            errors.append(e)
+            if src is not None:
+                src.close()
+    if not sources:
+        raise errors[-1]
+    return _Announcement(sources)
 
 
 def cmd_listen(args, cfg):
@@ -371,7 +394,9 @@ def cmd_chat(args, cfg):
         print("'chat' is not available yet (waiting for chat.py).")
         return 2
     return _run_client(cfg, args.target, SERVICE_CHAT, run_chat)
-
+def cmd_ui(args, cfg):
+    from p2pssh.ui import run_ui      # imported here so other commands don't load the UI
+    return run_ui(open_browser=not args.no_browser)
 
 def build_parser():
     p = argparse.ArgumentParser(prog="p2pssh", description="Peer-to-peer secure communication")
@@ -399,6 +424,9 @@ def build_parser():
     sp.add_argument("value", nargs="?")
     sp.set_defaults(func=cmd_config)
 
+    sub.add_parser("delete-account", help="delete my key, contacts and settings") \
+        .set_defaults(func=cmd_delete_account)
+
     sp = sub.add_parser("listen", help="accept connections")
     sp.add_argument("--port", type=int)
     sp.set_defaults(func=cmd_listen)
@@ -418,6 +446,10 @@ def build_parser():
     sp.add_argument("target", nargs="?")
     sp.add_argument("path", nargs="?")
     sp.set_defaults(func=cmd_send)
+
+    sp = sub.add_parser("ui", help="open the web UI in your browser")
+    sp.add_argument("--no-browser", action="store_true", help="only print the link")
+    sp.set_defaults(func=cmd_ui)
     return p
 
 
