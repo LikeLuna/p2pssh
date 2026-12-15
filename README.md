@@ -1,271 +1,351 @@
-# p2pssh: Peer-to-Peer Secure Communication (No Central Server)
+# p2pssh
 
-Every machine runs the same program and acts as both client and server. Two peers find each other, prove who they are with public keys, agree on a one-time secret, and then **chat, transfer files, or open a remote shell** over an encrypted channel. No relay or central server is involved.
+**Secure peer-to-peer chat, file transfer and remote shell. No server, no accounts, no middleman.**
 
-> Minor project, 3 members. This README tells you **what exists, who owns which file, and how to work without stepping on each other.** Read it fully before writing code.
+p2pssh lets two computers talk **directly** over an encrypted channel. Each one runs the same program, acts as both client and server, and keeps its own identity key.
 
----
+## Contents
 
-## 1. Quick Start
+- [Why it matters](#why-it-matters)
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Installation](#installation)
+- [Firewall setup](#firewall-setup)
+- [Quick start](#quick-start)
+- [Command reference](#command-reference)
+- [Security](#security)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [Limitations and roadmap](#limitations-and-roadmap)
+- [Team](#team)
+
+## Why it matters
+
+Sharing a message or file with someone in the same room usually sends it through a company's server, behind an account and an internet connection. p2pssh removes that dependency.
+
+- **Direct:** data travels between the two computers only.
+- **Private:** traffic is encrypted end to end.
+- **Independent:** a local network that lets the two devices reach each other is enough.
+- **Self-owned identity:** your key is created and kept on your device.
+- **Transparent:** you can read the code and see how discovery, handshake and encryption work.
+
+It suits students, small teams and labs. It is also a learning project in networking, cryptography and concurrent programming. It is **not** a replacement for a mature messenger: see [Limitations](#limitations-and-roadmap).
+
+## Features
+
+| Feature | Description |
+|---|---|
+| Secure chat | Live one-to-one chat |
+| File transfer | Up to 100 MiB, verified with SHA-256, never overwrites an existing file |
+| Remote shell | Off by default; the host must enable it and trust your key |
+| Peer discovery | mDNS plus a direct UDP search of the local subnet |
+| Trust on first use | Compare fingerprints once; a changed key of a peer you dial is refused |
+| Three interfaces | Web UI (light and dark), interactive console and command line |
+| Account control | Change your name and port, or delete your account |
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Discover or enter IP:port] --> B[TCP connect]
+    B --> C[Handshake<br/>Ed25519 + X25519 + HKDF]
+    C --> D[Verify fingerprint]
+    D --> E[AES-256-GCM session]
+    E --> F[Chat / Files / Shell]
+```
+
+| Layer | Technology | Modules |
+|---|---|---|
+| Interface | HTML, CSS, JavaScript, console, CLI | `ui.py`, `ui_page.py`, `console.py`, `cli.py` |
+| Services | Chat, files, shell | `chat.py`, `files.py`, `shell.py`, `services.py` |
+| Secure session | AES-256-GCM, sequence numbers | `record.py`, `session.py` |
+| Trust and identity | Ed25519, X25519, HKDF-SHA-256 | `identity.py`, `handshake.py` |
+| Transport | TCP with `asyncio`, rate limits | `transport.py` |
+| Discovery | mDNS (`zeroconf`), UDP | `discovery.py`, `beacon.py` |
+
+The protocol is described in [`docs/protocol.md`](docs/protocol.md).
+
+## Installation
+
+Choose **A** to just use the program, or **B** to run it from source. Install it on every computer that will take part.
+
+### A. From the latest release (no Python needed)
+
+1. Open the [latest release](https://github.com/LikeLuna/p2pssh/releases/latest).
+2. Under **Assets**, download the archive for your system (Windows: `p2pssh-Windows.zip`).
+3. Extract **all** files into a folder. Keep them together.
+4. Run the program:
+
+**Windows:** double-click `p2pssh.exe`. Press **Enter** for the web UI, or type `t` and press Enter for the terminal. If Windows warns about an unsigned program, choose **More info → Run anyway**, but only for a download from this repository.
+
+To run commands, open PowerShell in the extracted folder:
+
+```powershell
+.\p2pssh.exe ui
+.\p2pssh.exe peers
+.\p2pssh.exe chat 192.168.1.5:5555
+```
+
+**Linux and macOS:** open a terminal in the extracted folder:
+
+```bash
+chmod +x p2pssh
+./p2pssh ui
+```
+
+### B. From source (git clone)
+
+Requires **Python 3.10+** and **git**.
+
+**1. Clone the repository**
 
 ```bash
 git clone https://github.com/LikeLuna/p2pssh.git
 cd p2pssh
+```
+
+**2. Create a virtual environment**
+
+```bash
 python -m venv venv
 ```
 
-Activate the virtual environment (use the line for your shell):
+**3. Activate it**
 
-| Shell | Command |
+| Terminal | Command |
 |---|---|
+| Windows PowerShell | `.\venv\Scripts\Activate.ps1` |
+| Windows Command Prompt | `venv\Scripts\activate.bat` |
 | Git Bash | `source venv/Scripts/activate` |
-| PowerShell | `.\venv\Scripts\Activate.ps1` |
-| Linux / macOS / WSL | `source venv/bin/activate` |
+| Linux, macOS, WSL | `source venv/bin/activate` |
+
+**4. Install**
+
+```bash
+pip install -e .
+```
+
+**5. Run**
+
+```bash
+p2pssh ui        # web UI
+p2pssh           # interactive console
+```
+
+Activate the environment again in each new terminal. To update later:
+
+```bash
+git pull
+pip install -e .
+```
+
+## Firewall setup
+
+Run this on **each computer** that should receive connections or be discovered. It opens only the ports p2pssh uses and leaves the firewall on.
+
+| Port | Protocol | Purpose |
+|---|---|---|
+| 5555 (default) | TCP | Connections |
+| 5353 | UDP | mDNS discovery |
+| 5354 | UDP | Direct subnet discovery |
+
+### Windows (PowerShell, Run as administrator)
+
+```powershell
+New-NetFirewallRule -DisplayName "p2pssh chat" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 5555 -RemoteAddress LocalSubnet -Profile Any
+New-NetFirewallRule -DisplayName "p2pssh discovery" -Direction Inbound -Action Allow -Protocol UDP -LocalPort 5353,5354 -RemoteAddress LocalSubnet -Profile Any
+```
+
+A block rule overrides an allow rule. If you once clicked **Cancel** on a Windows prompt, list the block rules:
+
+```powershell
+Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True | Where-Object DisplayName -match "python|p2pssh"
+```
+
+To disable the ones listed, add `| Disable-NetFirewallRule` to the end of that command.
+
+To remove the allow rules later:
+
+```powershell
+Remove-NetFirewallRule -DisplayName "p2pssh*"
+```
+
+### Linux (ufw)
+
+```bash
+sudo ufw allow 5555/tcp
+sudo ufw allow 5353,5354/udp
+```
+
+### macOS
+
+Open **System Settings → Network → Firewall → Options** and allow incoming connections for p2pssh (or Python).
+
+### Test the connection
+
+With p2pssh running on the other computer:
+
+```powershell
+Test-NetConnection <their-IP> -Port 5555
+```
+
+`TcpTestSucceeded : True` means you can connect.
+
+## Quick start
+
+1. Connect both computers to the same network.
+2. Run `p2pssh ui` on both.
+3. Select the other person, or enter their `IP:port`.
+4. Compare the fingerprint on both screens **by voice or in person**, then trust it.
+5. Chat or send a file.
+
+In the terminal instead:
+
+```text
+# Computer 1
+p2pssh > listen
+
+# Computer 2
+p2pssh > peers
+p2pssh > chat 1
+```
+
+Type `/quit` to leave a chat.
+
+### Two users on one computer
+
+Give the second user a separate folder and port. In a new PowerShell window:
+
+```powershell
+.\venv\Scripts\Activate.ps1
+$env:P2PSSH_HOME = "$HOME\.p2pssh-second"
+p2pssh config set name second
+p2pssh config set port 5556
+p2pssh ui
+```
+
+Then connect to the first user at `127.0.0.1:5555`.
+
+## Command reference
+
+Inside the console, leave out the word `p2pssh`.
+
+### General and account
+
+| Command | Description |
+|---|---|
+| `p2pssh` / `p2pssh console` | Open the console |
+| `p2pssh ui` | Open the web UI |
+| `p2pssh -h` | Show help |
+| `p2pssh whoami` | Name, fingerprint, public key, key folder |
+| `p2pssh fingerprint` | Fingerprint only |
+| `p2pssh keygen` | Create a key (never overwrites) |
+| `p2pssh delete-account` | Delete key, contacts and settings (received files are kept) |
+
+### Connect and share
+
+| Command | Description |
+|---|---|
+| `p2pssh peers` / `p2pssh find` | Find people (`--wait 10` searches longer) |
+| `p2pssh listen --port 5555` | Wait for connections |
+| `p2pssh announce` | Be visible only (needs a fixed port) |
+| `p2pssh connect <name\|IP:port>` | Test a secure connection |
+| `p2pssh chat <name\|IP:port>` | Chat |
+| `p2pssh send <name\|IP:port> <file>` | Send a file |
+| `p2pssh shell <name\|IP:port>` | Remote shell (Linux, macOS, WSL) |
+
+### Trust and settings
+
+| Command | Description |
+|---|---|
+| `p2pssh trust list` | List trusted peers |
+| `p2pssh trust add <name> <public-key>` | Trust a peer |
+| `p2pssh trust remove <name>` | Forget a peer |
+| `p2pssh config show` | Show settings |
+| `p2pssh config set name asha` | Change your name |
+| `p2pssh config set port 6000` | Use a fixed port (`0` = automatic) |
+| `p2pssh config set allow_shell true` | Allow trusted peers to run commands on your computer |
+| `p2pssh config set allow_self true` | Allow connecting to yourself (testing) |
+
+### Console only
+
+`help`, `status`, `listen [port]`, `stop`, `peers`, `chat <number>`, `use <chat|send|shell>`, `set`, `run`, `back`, `clear`, `exit`
+
+## Security
+
+| Purpose | Mechanism |
+|---|---|
+| Identity and authentication | Ed25519 signatures |
+| Key agreement | X25519 with a new key pair for each connection |
+| Key derivation | HKDF-SHA-256, separate keys for each direction |
+| Encryption and integrity | AES-256-GCM with sequence numbers |
+| Abuse control | Limits on connections per address |
+
+Keep in mind:
+
+- The first contact is only as safe as your fingerprint comparison.
+- The **console and command line accept incoming files without asking**. The web UI asks first.
+- A changed key is detected for peers you dial. A caller with a new key appears as a new peer.
+- The private key is stored without a passphrase in `~/.p2pssh/`. Never share it.
+- Discovery messages show your name, port and fingerprint to the local network.
+- Enable `allow_shell` only when needed.
+- The protocol has **not** had an external security audit. Do not rely on it for sensitive data.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| `p2pssh` is not recognised | Activate the virtual environment, then `pip install -e .` |
+| No peers found | Make sure the other side is running `ui` or `listen`, check the firewall, or use `IP:port` |
+| Connection timeout | Check their IP and port, and add the firewall rules on **their** computer |
+| Still unreachable | The network or hotspot may isolate devices; try another network |
+| Port already in use | `p2pssh config set port 5556` |
+| "Key CHANGED, refused" | Verify with your friend first, then `p2pssh trust remove <name>` |
+| Shell fails on Windows | Use WSL on both sides |
+
+## Development
 
 ```bash
 pip install -r requirements.txt
-pytest            # should pass (only a sanity test at the start)
+pytest
 ```
 
-**Platform notes**
-- Use **Linux, macOS or WSL** for anything involving `pty` (remote shell, Member 1 / C.1). Native Windows has no `pty` module.
-- File-permission tests (`chmod 0600`) do not behave on native Windows. Run them in WSL.
-- Always run `git` and `pytest` from the **repo root** (the first `p2pssh` folder).
-
----
-
-## 2. The Big Picture (layman version)
-
-Think of three friends on the same WiFi who want to talk privately, with no company in the middle.
-
-| Layer | What it means | Simple analogy |
-|---|---|---|
-| **A: Crypto** | Identity, handshake, encryption | ID cards, secret handshake, sealed envelopes |
-| **B: Network** | Finding peers, connecting, sending bytes | Phonebook and phone line |
-| **C: Application** | Chat, files, shell, CLI, testing | What the user actually does, and proof it works |
-
-### The pipeline: what happens when Asha talks to Ben
-
-```
- 1. DISCOVERY      Asha's laptop sees Ben on the WiFi                      (discovery.py)
-        |
- 2. CONNECT        Asha dials Ben over TCP; messages are length-prefixed   (transport.py)
-        |
- 3. IDENTITY       Each side loads its permanent key pair and checks the   (identity.py)
-        |          other's key against the trusted-peers address book
-        |
- 4. HANDSHAKE      Both prove identity (signatures) and agree on fresh     (handshake.py)
-        |          secret keys that nobody else can compute
-        |
- 5. SECURE LAYER   Every message is encrypted + tamper-proofed + numbered  (record.py, session.py)
-        |
- 6. APPLICATION    Chat / file transfer / remote shell run on top          (chat.py, files.py, shell.py)
-        |
- 7. USER           Typed commands: p2pssh chat ben, p2pssh send ...        (cli.py, config.py)
-```
-
-Each step only needs the **interface** of the step before it, not its code. That is why we can all work at the same time.
-
----
-
-## 3. Who Owns What
-
-> **Rule: you edit only the files you own.** If you need a change in someone else's file, ask them or open a small pull request and tag them.
-
-### Ownership table
-
-| Member | Owns (edits freely) | Tasks |
-|---|---|---|
-| **Member 1** | `identity.py`, `discovery.py`, `shell.py`, `cli.py`, `config.py` and their tests | A.1 Identity + trust store, B.1 mDNS discovery, C.1 Remote shell, C.2a CLI skeleton + config |
-| **Member 2** | `handshake.py`, `transport.py`, `chat.py`, `docs/protocol.md` and their tests | A.2 Handshake, B.2 Connection manager + framing, C.2b Chat |
-| **Member 3** | `record.py`, `session.py`, `files.py`, `nat.py` (or `mesh.py`), `tests/stubs.py`, `tests/integration/`, `scripts/`, `.github/`, and docs other than the protocol | A.3 Record layer, B.3 NAT / multi-peer (bonus), C.2c File transfer, C.3 Testing, security analysis, report |
-
-*(Detailed per-task work items, test cases and boundary cases are in `P2P_Secure_Comm_Project_Plan.md`.)*
-
-### What each member does, in plain words
-
-**Member 1: the ID cards, the phonebook and the remote control**
-- `identity.py`: creates each laptop's permanent ID card (Ed25519 key pair), and keeps an address book of trusted peers. If a known peer's card suddenly changes, it warns loudly.
-- `discovery.py`: shouts "I'm here!" on the WiFi and lists who else is nearby (mDNS). Also supports typing `IP:port` by hand.
-- `shell.py`: lets you type commands on a friend's computer, safely. Off by default.
-- `cli.py` + `config.py`: the command-line entry point (`p2pssh listen / peers / chat / send / shell / keygen / trust`) and the settings file.
-
-**Member 2: the secret handshake, the phone line and chat**
-- `handshake.py`: two laptops prove identity and agree on one-time secret keys (X25519 + signatures + HKDF).
-- `transport.py`: opens TCP connections (every node can listen and dial), sends data in length-labelled "envelopes", handles timeouts and disconnects.
-- `chat.py`: interactive secure chat on top of the secure session.
-- `docs/protocol.md`: the written specification of the handshake and message format. This is the document everyone relies on.
-
-**Member 3: the sealed envelopes, file transfer, and proof**
-- `record.py` + `session.py`: encrypts every message with the session key, numbers them, and rejects anything changed, repeated or reordered. `session.py` is the object the application layer uses (`send` / `recv`).
-- `files.py`: file transfer with hash check and safe filenames.
-- `nat.py` / `mesh.py`: bonus, reaching beyond one LAN or group chat.
-- Tests, CI, Docker lab, Wireshark and MITM demos, final report.
-
-### Shared files (everyone touches, change carefully)
-
-| File | Purpose | Change rule |
-|---|---|---|
-| `p2pssh/constants.py` | Frame sizes, message type numbers, version | Small PR, **all 3 must approve** |
-| `p2pssh/errors.py` | Error codes and exception classes | Small PR, **all 3 must approve** |
-| `requirements.txt` | Dependencies | Small PR, 1 approval, add only what you need |
-| `pytest.ini`, `.gitignore` | Test and git config | Member 3 maintains; ask before editing |
-| `README.md` | This file | Update your own section/status only |
-| `docs/protocol.md` | Wire format spec | Member 2 edits; others review |
-
----
-
-## 4. Folder Map
-
-```
-p2pssh/                      <- repo root: run git and pytest here
-  README.md  requirements.txt  pytest.ini  .gitignore
-  .github/workflows/test.yml          (M3)  CI: runs pytest on every push
-  docs/
-    protocol.md                       (M2)  handshake + message spec
-    architecture.md  threat_model.md  (M3)
-  p2pssh/                    <- the Python package
-    __init__.py
-    constants.py  errors.py           SHARED
-    identity.py                       (M1)  A.1
-    discovery.py                      (M1)  B.1
-    shell.py                          (M1)  C.1
-    cli.py  config.py                 (M1)  C.2a
-    handshake.py                      (M2)  A.2
-    transport.py                      (M2)  B.2
-    chat.py                           (M2)  C.2b
-    record.py  session.py             (M3)  A.3
-    files.py                          (M3)  C.2c
-    nat.py / mesh.py                  (M3)  B.3 (bonus)
-  tests/
-    stubs.py                          (M3)  fakes so everyone can test alone
-    test_identity.py test_discovery.py test_shell.py test_cli.py      (M1)
-    test_handshake.py test_transport.py test_chat.py                  (M2)
-    test_record.py test_files.py test_nat.py                          (M3)
-    integration/                      (M3)  tests combining modules
-  scripts/                            (M3)  mitm_proxy.py, demo.sh
-```
-
----
-
-## 5. Working Independently: Stubs and Interfaces
-
-The function signatures that everyone agreed on are listed in section 4.5 of the plan and exist as empty stubs (`raise NotImplementedError`) in each file. **Do not change a signature on your own.** If you must, tell the team first.
-
-What each person fakes until the real module arrives:
-
-| You need | From | Until then use |
-|---|---|---|
-| Fingerprint function | Member 1 | Any fixed string such as `"SHA256:test"` |
-| A real connection (`send_frame` / `recv_frame`) | Member 2 | A fake pair built on `asyncio.Queue` (see `tests/stubs.py`) |
-| Session keys | Member 2 | Two random 32-byte keys from `os.urandom(32)` |
-| A secure session (`send` / `recv`) | Member 3 | The same fake queue pair |
-| A peer list | Member 1 | A hard-coded list |
-
-Integration (plugging the real modules together) happens in **Week 4**.
-
----
-
-## 6. Git Workflow (every task, every time)
+Build a standalone program:
 
 ```bash
-git checkout main && git pull                  # 1. start from latest main
-git checkout -b feat/a1-identity               # 2. one branch per task
-# ... write code AND tests ...
-pytest                                         # 3. tests must pass locally
-git add .
-git commit -m "A.1: key generation and loading"
-git push -u origin feat/a1-identity            # 4. push your branch
+pip install pyinstaller
+pyinstaller p2pssh.spec
 ```
 
-5. Open a **Pull Request** on GitHub into `main`.
-6. A teammate reviews it. CI must be green.
-7. Merge, then `git checkout main && git pull`.
+The result is placed in `dist/p2pssh/`.
 
-**Branch names:** `feat/<task>-<name>`, e.g. `feat/b1-discovery`, `feat/a2-handshake`, `feat/c1-shell`.
+## Limitations and roadmap
 
-**Rules**
-- Never push directly to `main` after the skeleton commit.
-- Never commit private keys, `known_peers.json`, `.p2pssh/`, or your venv. They are in `.gitignore`; if `git status` shows them, stop and ask.
-- Commit small and often. Pull `main` into your branch at least every couple of days.
-- A task is **done** only when its tests (normal + boundary) pass and its exit criteria in the plan are met.
+**Current limitations**
 
----
+- One-to-one only, with no group chat, history or offline messages
+- No NAT traversal: one computer must be able to reach the other's IP address
+- The direct search covers only the local `/24` subnet
+- No remote shell on native Windows
 
-## 7. Interface Cheat-Sheet (what other people will call)
+**Planned**
 
-```python
-# identity.py (M1)
-load_or_create_identity(path) -> Identity
-Identity.sign(data) -> bytes ; Identity.public_bytes() -> bytes   # 32 bytes
-fingerprint(pub) -> "SHA256:..."
-TrustStore.check(name, pub) -> NEW | TRUSTED | CHANGED ; .add(name, pub) ; .remove(name)
+- NAT traversal or an optional relay
+- Group chat
+- Passphrase-protected keys
+- Resumable file transfers
+- Fuzz testing and an independent security review
 
-# discovery.py (M1)
-Discovery.announce(name, port, fingerprint) ; .browse(callback) ; .peers() -> list[PeerInfo]
+## Team
 
-# transport.py (M2)
-Node.listen(host, port, on_connection) ; Node.dial(host, port) -> Connection
-Connection.send_frame(bytes) ; .recv_frame() -> bytes ; .close()
+Minor project, B.E. Information Technology, MBM University, Jodhpur, supervised by **Dr. N. C. Barwar**.
 
-# handshake.py (M2)
-perform_handshake(conn, identity, trust, role) -> SessionKeys   # role: "initiator" | "responder"
+| Member | Main areas |
+|---|---|
+| Megha Acharya | Identity, discovery, remote shell, configuration, command line, console, web UI |
+| Twinkal Rathore | Handshake (shared), transport, chat, protocol document |
+| Khushi Rani | Handshake (shared), secure record layer, sessions, file transfer, tests |
 
-# record.py / session.py (M3)
-RecordLayer(send_key, recv_key).seal(plaintext) -> bytes ; .open(record) -> bytes
-SecureSession.send(msg_type, channel, payload) ; .recv()
-```
+## License
 
-Message types, frame limits and error codes are in `constants.py` and `errors.py`.
-
----
-
-## 8. Timeline and Status
-
-| Week | Goal | M1 | M2 | M3 |
-|---|---|---|---|---|
-| 1 | Skeleton, contracts, stubs | A.1 start | Protocol spec, B.2 start | Repo, CI, stubs |
-| 2 | Core modules alone | A.1 done, B.1 start | A.2 on stubs, B.2 | A.3 core |
-| 3 | Core modules finish | B.1 done, C.1 start | A.2, B.2 done, chat start | A.3 done, files, B.3 start |
-| 4 | Integration | C.1 shell, cli.py | Chat polish | Integration tests, Wireshark |
-| 5 | Features + polish | Shell polish | Bug fixes | MITM demo, soak test |
-| 6 | Freeze, report, demo | Docs for own files | Docs for own files | Report, slides, evidence |
-
-**Progress checklist** (tick when merged to `main` with passing tests)
-
-- [X] A.1 Identity + trust store (M1)
-- [X] B.1 Discovery (M1)
-- [x] C.1 Remote shell (M1)
-- [X] CLI + config (M1)
-- [X] A.2 Handshake (M2)
-- [X] B.2 Transport (M2)
-- [ ] Chat (M2)
-- [ ] A.3 Record layer + session (M3)
-- [ ] File transfer (M3)
-- [ ] B.3 NAT / multi-peer (M3, bonus)
-- [ ] CI + stubs (M3)
-- [ ] Integration tests I-1 to I-12 (all)
-- [ ] Wireshark + MITM evidence (M3)
-- [ ] Report, slides, demo rehearsed (all)
-
----
-
-## 9. Security Rules for Everyone
-
-- Use only the `cryptography` library. **Never invent your own crypto.**
-- Never log or print private keys, session keys or plaintext of secure traffic.
-- Treat all network input as hostile: check lengths before allocating, never trust filenames or terminal control characters.
-- Discovery data (mDNS, invite codes) is only a **hint**. Real trust comes from the handshake and the trust store.
-- The remote shell is **off by default** and only for explicitly allowed, trusted peers.
-
----
-
-## 10. Contacts and Meetings
-
-| Member | Name | GitHub | Owns |
-|---|---|---|---|
-| 1 | _fill in_ | _fill in_ | Identity, discovery, shell, CLI |
-| 2 | _fill in_ | _fill in_ | Handshake, transport, chat |
-| 3 | _fill in_ | _fill in_ | Record layer, files, tests, docs |
-
-Weekly sync: _day and time_. Integration build: end of every week, from Week 4.
+See [`LICENSE`](LICENSE).
